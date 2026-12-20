@@ -74,7 +74,7 @@ impl<'a> RenderableContent<'a> {
         };
 
         Self {
-            colors: display.colors(),
+            colors: &display.palette.colors,
             size: &display.size_info,
             cursor: RenderableCursor::new_hidden(),
             terminal_content,

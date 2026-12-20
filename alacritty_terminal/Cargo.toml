@@ -22,8 +22,14 @@ log = "0.4"
 parking_lot = "0.12.0"
 regex-automata = "0.4.3"
 unicode-width = "0.2.0"
-vte = { version = "0.15.0", default-features = false, features = ["std", "ansi"] }
 serde = { version = "1", features = ["derive", "rc"], optional = true }
+
+# Use the DEC private device status callback until it is available in upstream vte.
+[dependencies.vte]
+git = "https://github.com/Flinglin/vte"
+rev = "a99d7922ea763dae10660d74e1a1018967f76e32"
+default-features = false
+features = ["std", "ansi"]
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 home = "0.5.5"

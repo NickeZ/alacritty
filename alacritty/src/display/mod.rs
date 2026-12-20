@@ -44,7 +44,7 @@ use crate::config::window::Dimensions;
 #[cfg(not(windows))]
 use crate::config::window::StartupMode;
 use crate::display::bell::VisualBell;
-use crate::display::color::{List, Rgb};
+use crate::display::color::{Palette, Rgb};
 use crate::display::content::{RenderableContent, RenderableCursor};
 use crate::display::cursor::IntoRects;
 use crate::display::damage::{DamageTracker, damage_y_to_viewport_y};
@@ -366,11 +366,8 @@ pub struct Display {
 
     pub scrollbar: Scrollbar,
 
-    /// Mapped RGB values for each terminal color.
-    colors: List,
-
-    /// Mapped RGB values for the dark theme.
-    colors_dark: List,
+    /// Mapped RGB values for the current window theme.
+    pub palette: Palette,
 
     /// State of the keyboard hints.
     pub hint_state: HintState,
@@ -478,7 +475,8 @@ impl Display {
         renderer.resize(&size_info);
 
         // Clear screen.
-        let background_color = config.colors.primary.background;
+        let palette = Palette::new(config, window.theme());
+        let background_color = palette.colors[NamedColor::Background];
         renderer.clear(background_color, config.window_opacity());
 
         // Disable shadows for transparent windows on macOS.
@@ -532,8 +530,7 @@ impl Display {
             renderer: ManuallyDrop::new(renderer),
             renderer_preference: config.debug.renderer,
             surface: ManuallyDrop::new(surface),
-            colors: List::from(&config.colors),
-            colors_dark: List::from(&config.colors_dark),
+            palette,
             frame_timer: FrameTimer::new(),
             raw_window_handle,
             damage_tracker,
@@ -1074,11 +1071,17 @@ impl Display {
         self.damage_tracker.swap_damage();
     }
 
-    /// Terminal colors for the current window theme.
-    pub fn colors(&self) -> &List {
-        match self.window.theme() {
-            Some(Theme::Dark) => &self.colors_dark,
-            Some(Theme::Light) | None => &self.colors,
+    /// Refresh the palette after a theme change or configuration reload.
+    pub fn update_theme<T: EventListener>(
+        &mut self,
+        config: &UiConfig,
+        theme: Option<Theme>,
+        terminal: &mut Term<T>,
+    ) {
+        let palette = Palette::new(config, theme);
+        if self.palette != palette {
+            terminal.palette_changed(palette.scheme);
+            self.palette = palette;
         }
     }
 
@@ -1086,8 +1089,6 @@ impl Display {
     pub fn update_config(&mut self, config: &UiConfig) {
         self.damage_tracker.debug = config.debug.highlight_damage;
         self.visual_bell.update_config(&config.bell);
-        self.colors = List::from(&config.colors);
-        self.colors_dark = List::from(&config.colors_dark);
         self.scrollbar.update_config(&config.scrollbar);
         self.pending_update.dirty = true;
     }

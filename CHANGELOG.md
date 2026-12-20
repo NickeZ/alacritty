@@ -18,6 +18,7 @@ Notable changes to the `alacritty_terminal` crate are documented in its
 ### Added
 
 - macOS window menu and associated key bindings
+- Live color scheme reports for applications using DEC private mode 2031
 
 ### Fixed
 

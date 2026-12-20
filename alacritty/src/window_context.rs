@@ -190,7 +190,9 @@ impl WindowContext {
         // This object contains all of the state about what's being displayed. It's
         // wrapped in a clonable mutex since both the I/O loop and display need to
         // access it.
-        let terminal = Term::new(config.term_options(), &display.size_info, event_proxy.clone());
+        let mut terminal =
+            Term::new(config.term_options(), &display.size_info, event_proxy.clone());
+        terminal.palette_changed(display.palette.scheme);
         let terminal = Arc::new(FairMutex::new(terminal));
 
         // Create the PTY.
@@ -265,7 +267,15 @@ impl WindowContext {
         self.config = self.window_config.override_config_rc(self.config.clone());
 
         self.display.update_config(&self.config);
-        self.terminal.lock().set_options(self.config.term_options());
+
+        // Always reload the theme to account for auto-theme switching.
+        self.display.window.set_theme(self.config.window.theme());
+        let theme = self.display.window.theme();
+        {
+            let mut terminal = self.terminal.lock();
+            terminal.set_options(self.config.term_options());
+            self.display.update_theme(&self.config, theme, &mut terminal);
+        }
 
         // Reload cursor if its thickness has changed.
         if (old_config.cursor.thickness() - self.config.cursor.thickness()).abs() > f32::EPSILON {
@@ -282,9 +292,6 @@ impl WindowContext {
             let font = self.config.font.clone().with_size(self.display.font_size);
             self.display.pending_update.set_font(font);
         }
-
-        // Always reload the theme to account for auto-theme switching.
-        self.display.window.set_theme(self.config.window.theme());
 
         // Update display if either padding options or resize increments were changed.
         let window_config = &old_config.window;

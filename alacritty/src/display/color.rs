@@ -5,17 +5,41 @@ use std::str::FromStr;
 use log::trace;
 use serde::de::{Error as SerdeError, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use winit::window::Theme;
 
 use alacritty_config_derive::SerdeReplace;
-use alacritty_terminal::term::color::COUNT;
+use alacritty_terminal::term::color::{COUNT, ColorScheme};
 use alacritty_terminal::vte::ansi::{NamedColor, Rgb as VteRgb};
 
+use crate::config::UiConfig;
 use crate::config::color::Colors;
 
 /// Factor for automatic computation of dim colors.
 pub const DIM_FACTOR: f32 = 0.66;
 
-#[derive(Copy, Clone)]
+/// The active terminal colors and the scheme reported to applications.
+#[derive(PartialEq, Eq)]
+pub struct Palette {
+    pub colors: List,
+    pub scheme: ColorScheme,
+}
+
+impl Palette {
+    pub fn new(config: &UiConfig, theme: Option<Theme>) -> Self {
+        let (colors, scheme) = match config.window.theme().or(theme) {
+            Some(Theme::Dark) => (&config.colors_dark, ColorScheme::Dark),
+            Some(Theme::Light) => (&config.colors, ColorScheme::Light),
+            // Some window systems cannot report a theme. Infer it from the default background.
+            None if config.colors.primary.background.luminance() < 0.5 => {
+                (&config.colors, ColorScheme::Dark)
+            },
+            None => (&config.colors, ColorScheme::Light),
+        };
+        Self { colors: List::from(colors), scheme }
+    }
+}
+
+#[derive(Copy, Clone, PartialEq, Eq)]
 pub struct List([Rgb; COUNT]);
 
 impl From<&'_ Colors> for List {
@@ -364,5 +388,36 @@ impl<'de> Deserialize<'de> for CellRgb {
         }
 
         deserializer.deserialize_str(CellRgbVisitor).map_err(D::Error::custom)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_palette() {
+        let mut config = UiConfig::default();
+        config.colors.primary.background = Rgb::new(255, 255, 255);
+        let light = Palette::new(&config, Some(Theme::Light));
+        assert_eq!(light.scheme, ColorScheme::Light);
+        assert_eq!(light.colors[NamedColor::Background], config.colors.primary.background);
+
+        let dark = Palette::new(&config, Some(Theme::Dark));
+        assert_eq!(dark.scheme, ColorScheme::Dark);
+        assert_eq!(dark.colors[NamedColor::Background], config.colors_dark.primary.background);
+
+        // Only changes to the active palette should trigger a report.
+        config.colors.normal.red = Rgb::new(1, 2, 3);
+        assert!(light != Palette::new(&config, Some(Theme::Light)));
+        assert!(dark == Palette::new(&config, Some(Theme::Dark)));
+    }
+
+    #[test]
+    fn palette_without_window_theme() {
+        let mut config = UiConfig::default();
+        assert_eq!(Palette::new(&config, None).scheme, ColorScheme::Dark);
+        config.colors.primary.background = Rgb::new(255, 255, 255);
+        assert_eq!(Palette::new(&config, None).scheme, ColorScheme::Light);
     }
 }

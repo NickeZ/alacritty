@@ -18,7 +18,7 @@ use crate::grid::{Dimensions, Grid, GridIterator, Scroll};
 use crate::index::{self, Boundary, Column, Direction, Line, Point, Side};
 use crate::selection::{Selection, SelectionRange, SelectionType};
 use crate::term::cell::{Cell, Flags, LineLength};
-use crate::term::color::Colors;
+use crate::term::color::{ColorScheme, Colors};
 use crate::vi_mode::{ViModeCursor, ViMotion};
 use crate::vte::ansi::{
     self, Attr, CharsetIndex, Color, CursorShape, CursorStyle, Handler, Hyperlink, KeyboardModes,
@@ -77,6 +77,7 @@ bitflags! {
         const REPORT_ALTERNATE_KEYS   = 1 << 20;
         const REPORT_ALL_KEYS_AS_ESC  = 1 << 21;
         const REPORT_ASSOCIATED_TEXT  = 1 << 22;
+        const REPORT_COLOR_SCHEME     = 1 << 23;
         const MOUSE_MODE              = Self::MOUSE_REPORT_CLICK.bits() | Self::MOUSE_MOTION.bits() | Self::MOUSE_DRAG.bits();
         const KITTY_KEYBOARD_PROTOCOL = Self::DISAMBIGUATE_ESC_CODES.bits()
                                       | Self::REPORT_EVENT_TYPES.bits()
@@ -303,6 +304,9 @@ pub struct Term<T> {
     /// Modified terminal colors.
     colors: Colors,
 
+    /// Color scheme of the host's palette.
+    color_scheme: ColorScheme,
+
     /// Current style of the cursor.
     cursor_style: Option<CursorStyle>,
 
@@ -436,6 +440,7 @@ impl<T> Term<T> {
             vi_mode_cursor: Default::default(),
             cursor_style: Default::default(),
             colors: color::Colors::default(),
+            color_scheme: Default::default(),
             title_stack: Default::default(),
             is_focused: Default::default(),
             selection: Default::default(),
@@ -493,6 +498,26 @@ impl<T> Term<T> {
     #[inline]
     fn mark_fully_damaged(&mut self) {
         self.damage.full = true;
+    }
+
+    /// Update the host palette and notify subscribers, even for changes within the same scheme.
+    pub fn palette_changed(&mut self, scheme: ColorScheme)
+    where
+        T: EventListener,
+    {
+        self.color_scheme = scheme;
+        self.mark_fully_damaged();
+        if self.mode.contains(TermMode::REPORT_COLOR_SCHEME) {
+            self.report_color_scheme();
+        }
+    }
+
+    fn report_color_scheme(&self)
+    where
+        T: EventListener,
+    {
+        let text = format!("\x1b[?997;{}n", self.color_scheme as u8);
+        self.event_proxy.send_event(Event::PtyWrite(text));
     }
 
     /// Set new options for the [`Term`].
@@ -1346,6 +1371,14 @@ impl<T: EventListener> Handler for Term<T> {
     }
 
     #[inline]
+    fn private_device_status(&mut self, arg: usize) {
+        match arg {
+            996 => self.report_color_scheme(),
+            _ => debug!("unknown private device status query: {arg}"),
+        }
+    }
+
+    #[inline]
     fn move_down_and_cr(&mut self, lines: usize) {
         trace!("Moving down and cr: {lines}");
 
@@ -1989,7 +2022,8 @@ impl<T: EventListener> Handler for Term<T> {
                 style.blinking = true;
                 self.event_proxy.send_event(Event::CursorBlinkingChange);
             },
-            NamedPrivateMode::SyncUpdate => (),
+            NamedPrivateMode::ReportColorScheme => self.mode.insert(TermMode::REPORT_COLOR_SCHEME),
+            NamedPrivateMode::SyncUpdate | NamedPrivateMode::Win32Input => (),
         }
     }
 
@@ -2038,7 +2072,8 @@ impl<T: EventListener> Handler for Term<T> {
                 style.blinking = false;
                 self.event_proxy.send_event(Event::CursorBlinkingChange);
             },
-            NamedPrivateMode::SyncUpdate => (),
+            NamedPrivateMode::ReportColorScheme => self.mode.remove(TermMode::REPORT_COLOR_SCHEME),
+            NamedPrivateMode::SyncUpdate | NamedPrivateMode::Win32Input => (),
         }
     }
 
@@ -2082,7 +2117,12 @@ impl<T: EventListener> Handler for Term<T> {
                     self.mode.contains(TermMode::BRACKETED_PASTE).into()
                 },
                 NamedPrivateMode::SyncUpdate => ModeState::Reset,
-                NamedPrivateMode::ColumnMode => ModeState::NotSupported,
+                NamedPrivateMode::ReportColorScheme => {
+                    self.mode.contains(TermMode::REPORT_COLOR_SCHEME).into()
+                },
+                NamedPrivateMode::ColumnMode | NamedPrivateMode::Win32Input => {
+                    ModeState::NotSupported
+                },
             },
             PrivateMode::Unknown(_) => ModeState::NotSupported,
         };
@@ -2508,6 +2548,7 @@ pub mod test {
 mod tests {
     use super::*;
 
+    use std::cell::RefCell;
     use std::mem;
 
     use crate::event::VoidListener;
@@ -2517,6 +2558,46 @@ mod tests {
     use crate::term::cell::{Cell, Flags};
     use crate::term::test::{TermSize, mock_term};
     use crate::vte::ansi::{self, CharsetIndex, Handler, StandardCharset};
+
+    #[test]
+    fn color_scheme_reports() {
+        #[derive(Default)]
+        struct Replies(RefCell<String>);
+
+        impl EventListener for Replies {
+            fn send_event(&self, event: Event) {
+                if let Event::PtyWrite(text) = event {
+                    self.0.borrow_mut().push_str(&text);
+                }
+            }
+        }
+
+        let size = TermSize::new(5, 5);
+        let mut term = Term::new(Config::default(), &size, Replies::default());
+        let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();
+        let replies = |term: &Term<Replies>| term.event_proxy.0.take();
+
+        // A private query works without subscribing, even across PTY reads.
+        term.palette_changed(ColorScheme::Light);
+        parser.advance(&mut term, b"\x1b[?2031$p\x1b[996n\x1b[?99");
+        parser.advance(&mut term, b"6n");
+        assert_eq!(replies(&term), "\x1b[?2031;2$y\x1b[?997;2n");
+
+        parser.advance(&mut term, b"\x1b[?2031h\x1b[?2031$p");
+        assert_eq!(replies(&term), "\x1b[?2031;1$y");
+        term.reset_damage();
+        term.palette_changed(ColorScheme::Dark);
+        assert!(matches!(term.damage(), TermDamage::Full));
+        assert_eq!(replies(&term), "\x1b[?997;1n");
+
+        parser.advance(&mut term, b"\x1b[?2031l\x1b[?2031$p");
+        term.palette_changed(ColorScheme::Light);
+        assert_eq!(replies(&term), "\x1b[?2031;2$y");
+
+        // RIS resets the subscription but preserves the host's scheme.
+        parser.advance(&mut term, b"\x1b[?2031h\x1bc\x1b[?2031$p\x1b[?996n");
+        assert_eq!(replies(&term), "\x1b[?2031;2$y\x1b[?997;2n");
+    }
 
     #[test]
     fn scroll_display_page_up() {

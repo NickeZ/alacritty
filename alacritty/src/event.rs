@@ -222,7 +222,6 @@ impl Processor {
                 | WindowEvent::PanGesture { .. }
                 | WindowEvent::HoveredFileCancelled
                 | WindowEvent::Destroyed
-                | WindowEvent::ThemeChanged(_)
                 | WindowEvent::HoveredFile(_)
                 | WindowEvent::Moved(_)
         )
@@ -1929,7 +1928,7 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
                             Some(color) => Rgb(color),
                             // Ignore cursor color requests unless it was changed.
                             None if index == NamedColor::Cursor as usize => return,
-                            None => self.ctx.display.colors()[index],
+                            None => self.ctx.display.palette.colors[index],
                         };
                         self.ctx.write_to_pty(format(color.0).into_bytes());
                     },
@@ -1996,6 +1995,14 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
                         self.mouse_wheel_input(delta, phase);
                     },
                     WindowEvent::Touch(touch) => self.touch(touch),
+                    WindowEvent::ThemeChanged(theme) => {
+                        self.ctx.display.update_theme(
+                            self.ctx.config,
+                            Some(theme),
+                            self.ctx.terminal,
+                        );
+                        *self.ctx.dirty = true;
+                    },
                     WindowEvent::Focused(is_focused) => {
                         self.ctx.terminal.is_focused = is_focused;
 
@@ -2066,7 +2073,6 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
                     | WindowEvent::PanGesture { .. }
                     | WindowEvent::HoveredFileCancelled
                     | WindowEvent::Destroyed
-                    | WindowEvent::ThemeChanged(_)
                     | WindowEvent::HoveredFile(_)
                     | WindowEvent::RedrawRequested
                     | WindowEvent::Moved(_) => (),

@@ -5,6 +5,14 @@ use crate::vte::ansi::{NamedColor, Rgb};
 /// Number of terminal colors.
 pub const COUNT: usize = 269;
 
+/// Color scheme reported by DEC private device status reports.
+#[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
+pub enum ColorScheme {
+    #[default]
+    Dark = 1,
+    Light = 2,
+}
+
 /// Array of indexed colors.
 ///
 /// | Indices  | Description       |
