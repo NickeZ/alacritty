@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use winit::dpi::PhysicalSize;
 use winit::keyboard::ModifiersState;
 use winit::raw_window_handle::RawWindowHandle;
-use winit::window::CursorIcon;
+use winit::window::{CursorIcon, Theme};
 
 use crossfont::{Rasterize, Rasterizer, Size as FontSize};
 use unicode_width::UnicodeWidthChar;
@@ -367,10 +367,10 @@ pub struct Display {
     pub scrollbar: Scrollbar,
 
     /// Mapped RGB values for each terminal color.
-    pub colors: List,
+    colors: List,
 
-    /// Mapped RGB values for each terminal color.
-    pub colors_dark: List,
+    /// Mapped RGB values for the dark theme.
+    colors_dark: List,
 
     /// State of the keyboard hints.
     pub hint_state: HintState,
@@ -1074,11 +1074,20 @@ impl Display {
         self.damage_tracker.swap_damage();
     }
 
+    /// Terminal colors for the current window theme.
+    pub fn colors(&self) -> &List {
+        match self.window.theme() {
+            Some(Theme::Dark) => &self.colors_dark,
+            Some(Theme::Light) | None => &self.colors,
+        }
+    }
+
     /// Update to a new configuration.
     pub fn update_config(&mut self, config: &UiConfig) {
         self.damage_tracker.debug = config.debug.highlight_damage;
         self.visual_bell.update_config(&config.bell);
         self.colors = List::from(&config.colors);
+        self.colors_dark = List::from(&config.colors_dark);
         self.scrollbar.update_config(&config.scrollbar);
         self.pending_update.dirty = true;
     }

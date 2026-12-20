@@ -1929,7 +1929,7 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
                             Some(color) => Rgb(color),
                             // Ignore cursor color requests unless it was changed.
                             None if index == NamedColor::Cursor as usize => return,
-                            None => self.ctx.display.colors[index],
+                            None => self.ctx.display.colors()[index],
                         };
                         self.ctx.write_to_pty(format(color.0).into_bytes());
                     },
